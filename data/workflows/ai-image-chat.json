@@ -1,0 +1,253 @@
+{
+  "name": "AI Image Chat Conversation Generator",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a81d3c1f-1492-4678-908c-af555b0553af",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "topic",
+              "value": "Designing a regenerative city hub that blends augmented reality art with community storytelling."
+            },
+            {
+              "name": "tone",
+              "value": "Curious, uplifting, and grounded in practical creativity."
+            },
+            {
+              "name": "characterA",
+              "value": "Astra (they/them), an AI image choreographer who choreographs visuals from satellite data."
+            },
+            {
+              "name": "characterB",
+              "value": "Jules (she/her), a community storyteller capturing oral histories in immersive worlds."
+            },
+            {
+              "name": "imageStyle",
+              "value": "Vibrant cinematic watercolor with holographic lighting, ultra-detailed, futuristic yet human."
+            },
+            {
+              "name": "huggingfaceModel",
+              "value": "HuggingFaceH4/zephyr-7b-beta"
+            },
+            {
+              "name": "systemInstruction",
+              "value": "Return tightly formatted JSON with participants metadata and an ordered message list. Provide short but vivid dialogue that can stand alone as a social media carousel. Every message must include a unique imagePrompt anchored in the provided image style."
+            }
+          ],
+          "number": [
+            {
+              "name": "messageCount",
+              "value": 6
+            }
+          ]
+        }
+      },
+      "id": "912565f5-0feb-437c-a8ad-efa6ca1cc2bb",
+      "name": "Conversation Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [
+        -300,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const {\n  topic,\n  tone,\n  characterA,\n  characterB,\n  imageStyle,\n  messageCount,\n  systemInstruction,\n  huggingfaceModel\n} = $json;\n\nconst prompt = `You are orchestrating a creative studio session.\nGenerate a fictional chat conversation between two characters about the topic below.\nAlways respond with minified JSON that matches this TypeScript schema exactly (do not include markdown):\n{\n  \"participants\": {\n    \"topic\": string;\n    \"tone\": string;\n    \"imageStyle\": string;\n    \"list\": Array<{ name: string; role: string; voice: string; demeanor: string }>;\n  };\n  \"messages\": Array<{\n    \"speaker\": string;\n    \"text\": string;\n    \"imagePrompt\": string;\n    \"visualMood\": string;\n  }>;\n}\nEnsure messages.length === ${messageCount}.\nCharacters:\n- ${characterA}\n- ${characterB}\nTopic: ${topic}\nTone: ${tone}\nImage style guideline for every imagePrompt: ${imageStyle}\nEach message text should be <= 280 characters and feel like a carousel caption.\nEach imagePrompt should be a polished prompt for a state-of-the-art text-to-image model, include the speaker name, mood, scene composition, camera angle, lighting, and reference the imageStyle string verbatim.\n${systemInstruction}\n`;\n\nreturn [\n  {\n    json: {\n      topic,\n      tone,\n      characterA,\n      characterB,\n      imageStyle,\n      messageCount,\n      systemInstruction,\n      huggingfaceModel,\n      generationPrompt: prompt\n    }\n  }\n];"
+      },
+      "id": "019c082a-a83a-43cf-aa8f-9f37bee7434a",
+      "name": "Build Generation Prompt",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        -80,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api-inference.huggingface.co/models/{{$json[\"huggingfaceModel\"]}}",
+        "responseFormat": "json",
+        "options": {
+          "fullResponse": true,
+          "timeout": 300000
+        },
+        "jsonParameters": true,
+        "sendBody": true,
+        "body": "={\"inputs\": $json[\"generationPrompt\"], \"parameters\": {\"temperature\": 0.85, \"max_new_tokens\": 768}, \"options\": {\"wait_for_model\": true}}",
+        "headerParametersJson": "={\"Authorization\": \"Bearer {{$env[\\\"HUGGINGFACE_API_KEY\\\"]}}\", \"Content-Type\": \"application/json\"}"
+      },
+      "id": "a8cafc7d-82b3-4ed7-9f8d-9c083ca7a61b",
+      "name": "Generate Conversation (HF)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        160,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "propertyName1": "hfResponse",
+        "propertyName2": "context"
+      },
+      "id": "92026d9d-6848-4a71-9bad-a08e7c233179",
+      "name": "Merge Prompt Context",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        380,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const response = $json.hfResponse?.body ?? $json.hfResponse ?? {};\nconst context = $json.context ?? {};\n\nfunction extractGenerated(payload) {\n  if (Array.isArray(payload)) {\n    const entry = payload.find(item => typeof item === 'object' && item !== null && 'generated_text' in item);\n    if (entry?.generated_text) {\n      return entry.generated_text;\n    }\n  }\n  if (typeof payload === 'object' && payload !== null) {\n    if (typeof payload.generated_text === 'string') {\n      return payload.generated_text;\n    }\n    if (Array.isArray(payload.generated_text) && payload.generated_text.length > 0) {\n      return payload.generated_text[0];\n    }\n    if (typeof payload.body === 'string') {\n      return payload.body;\n    }\n  }\n  if (typeof payload === 'string') {\n    return payload;\n  }\n  return '';\n}\n\nconst rawText = extractGenerated(response);\nconst jsonStart = rawText.indexOf('{');\nconst jsonEnd = rawText.lastIndexOf('}');\n\nif (jsonStart === -1 || jsonEnd === -1 || jsonEnd <= jsonStart) {\n  throw new Error('Could not locate JSON payload in Hugging Face response. Received: ' + rawText);\n}\n\nconst sliced = rawText.slice(jsonStart, jsonEnd + 1);\nlet parsed;\n\ntry {\n  parsed = JSON.parse(sliced);\n} catch (error) {\n  throw new Error('Failed to parse JSON conversation. Ensure the model follows the schema. ' + error);\n}\n\nconst participants = parsed.participants ?? {};\nconst messages = Array.isArray(parsed.messages) ? parsed.messages : [];\n\nreturn messages.map((message, index) => {\n  const seed = Math.floor(Math.random() * 999999999);\n  return {\n    json: {\n      id: index + 1,\n      ...message,\n      participants,\n      topic: context.topic,\n      tone: context.tone,\n      imageStyle: context.imageStyle,\n      huggingfaceModel: context.huggingfaceModel,\n      pollinationsPrompt: `${message.imagePrompt || ''} | art style: ${context.imageStyle} | trending on artstation`.\n        replace(/\\s+/g, ' ').trim(),\n      seed\n    }\n  };\n});"
+      },
+      "id": "9c9fd57b-1d17-49bc-9ef1-9b879f01930d",
+      "name": "Parse Conversation JSON",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        600,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://image.pollinations.ai/prompt/{{encodeURIComponent($json.pollinationsPrompt)}}?aspect_ratio=1:1&seed={{$json.seed}}",
+        "responseFormat": "file",
+        "binaryPropertyName": "image",
+        "options": {
+          "useQueryString": true,
+          "timeout": 120000
+        }
+      },
+      "id": "1399cf23-bb8a-4420-9f46-75a829013132",
+      "name": "Generate Image (Pollinations)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        820,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const items = $input.all();\n\nif (!items.length) {\n  return [{ json: { error: 'No messages generated.' } }];\n}\n\nconst first = items[0];\nconst participants = first.json.participants ?? {};\nconst topic = first.json.topic;\nconst tone = first.json.tone;\nconst generatedAt = new Date().toISOString();\n\nconst conversation = items.map(item => {\n  const binary = item.binary?.image;\n  const imageBase64 = binary?.data ? `data:${binary.mimeType};base64,${binary.data}` : null;\n  const permalink = `https://image.pollinations.ai/prompt/${encodeURIComponent(item.json.pollinationsPrompt)}?aspect_ratio=1:1&seed=${item.json.seed}`;\n\n  return {\n    id: item.json.id,\n    speaker: item.json.speaker,\n    text: item.json.text,\n    visualMood: item.json.visualMood,\n    imagePrompt: item.json.pollinationsPrompt,\n    pollinationsUrl: permalink,\n    imageBase64\n  };\n});\n\nconst markdown = [`# AI Image Chat Conversation`,\n  `**Topic:** ${topic}`,\n  `**Tone:** ${tone}`,\n  '',\n  '## Participants',\n  ...(Array.isArray(participants.list) ? participants.list.map(p => `- **${p.name}** — ${p.role}; voice: ${p.voice}; demeanor: ${p.demeanor}`) : []),\n  '',\n  '## Messages',\n  ...conversation.map(entry => `**${entry.speaker}:** ${entry.text}\\n![${entry.speaker}](${entry.pollinationsUrl})`)\n].join('\\n');\n\nreturn [\n  {\n    json: {\n      generatedAt,\n      topic,\n      tone,\n      model: first.json.huggingfaceModel,\n      participants,\n      conversation,\n      markdown\n    }\n  }\n];"
+      },
+      "id": "91250af0-118a-419a-8778-96e493595325",
+      "name": "Assemble Transcript",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        -20
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Conversation Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversation Settings": {
+      "main": [
+        [
+          {
+            "node": "Build Generation Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Generation Prompt": {
+      "main": [
+        [
+          {
+            "node": "Generate Conversation (HF)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge Prompt Context",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Generate Conversation (HF)": {
+      "main": [
+        [
+          {
+            "node": "Merge Prompt Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Prompt Context": {
+      "main": [
+        [
+          {
+            "node": "Parse Conversation JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Conversation JSON": {
+      "main": [
+        [
+          {
+            "node": "Generate Image (Pollinations)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Image (Pollinations)": {
+      "main": [
+        [
+          {
+            "node": "Assemble Transcript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  },
+  "versionId": "a9de4626-aa2d-4c30-9870-d748ef4682f9"
+}
